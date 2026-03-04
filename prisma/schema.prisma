@@ -1,0 +1,328 @@
+// prisma/schema.prisma
+// GestorPro PDV – Schema completo com multi-tenancy
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── MULTI-TENANCY ─────────────────────────────────────────────────────────────
+
+model Tenant {
+  id        String   @id @default(uuid())
+  name      String
+  cnpj      String?  @unique
+  email     String?
+  phone     String?
+  address   String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users          User[]
+  products       Product[]
+  employees      Employee[]
+  sales          Sale[]
+  expenses       Expense[]
+  cameras        Camera[]
+  aiSuggestions  AiSuggestion[]
+  suppliers      Supplier[]
+  purchaseOrders PurchaseOrder[]
+  invoices       Invoice[]
+
+  @@map("tenants")
+}
+
+// ─── USUÁRIOS ──────────────────────────────────────────────────────────────────
+
+enum UserRole {
+  ADMIN
+  MANAGER
+  CASHIER
+}
+
+model User {
+  id           String   @id @default(uuid())
+  tenantId     String
+  username     String
+  email        String
+  passwordHash String
+  role         UserRole @default(CASHIER)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id])
+  refreshTokens RefreshToken[]
+  sales         Sale[]
+
+  @@unique([tenantId, username])
+  @@unique([tenantId, email])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("refresh_tokens")
+}
+
+// ─── PRODUTOS ──────────────────────────────────────────────────────────────────
+
+model Product {
+  id             String    @id @default(uuid())
+  tenantId       String
+  supplierId     String?
+  name           String
+  description    String?
+  barcode        String?
+  category       String
+  costPrice      Decimal   @db.Decimal(10, 2)
+  salePrice      Decimal   @db.Decimal(10, 2)
+  stock          Int       @default(0)
+  minStock       Int       @default(5)
+  expirationDate DateTime?
+  imageUrl       String?
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  tenant            Tenant              @relation(fields: [tenantId], references: [id])
+  supplier          Supplier?           @relation(fields: [supplierId], references: [id])
+  saleItems         SaleItem[]
+  purchaseOrderItems PurchaseOrderItem[]
+
+  @@index([tenantId])
+  @@index([barcode])
+  @@map("products")
+}
+
+// ─── FUNCIONÁRIOS ──────────────────────────────────────────────────────────────
+
+model Employee {
+  id        String   @id @default(uuid())
+  tenantId  String
+  name      String
+  email     String?
+  phone     String?
+  role      String
+  salary    Decimal  @db.Decimal(10, 2)
+  hireDate  DateTime
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  sales  Sale[]
+
+  @@index([tenantId])
+  @@map("employees")
+}
+
+// ─── VENDAS ────────────────────────────────────────────────────────────────────
+
+model Sale {
+  id            String   @id @default(uuid())
+  tenantId      String
+  userId        String?
+  employeeId    String?
+  subtotal      Decimal  @db.Decimal(10, 2)
+  taxAmount     Decimal  @db.Decimal(10, 2)
+  total         Decimal  @db.Decimal(10, 2)
+  paymentMethod String
+  createdAt     DateTime @default(now())
+
+  tenant   Tenant     @relation(fields: [tenantId], references: [id])
+  user     User?      @relation(fields: [userId], references: [id])
+  employee Employee?  @relation(fields: [employeeId], references: [id])
+  items    SaleItem[]
+  invoice  Invoice?
+
+  @@index([tenantId])
+  @@index([createdAt])
+  @@map("sales")
+}
+
+model SaleItem {
+  id          String  @id @default(uuid())
+  saleId      String
+  productId   String
+  productName String
+  quantity    Int
+  unitPrice   Decimal @db.Decimal(10, 2)
+  total       Decimal @db.Decimal(10, 2)
+
+  sale    Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@map("sale_items")
+}
+
+// ─── DESPESAS ──────────────────────────────────────────────────────────────────
+
+model Expense {
+  id          String   @id @default(uuid())
+  tenantId    String
+  description String
+  category    String
+  amount      Decimal  @db.Decimal(10, 2)
+  date        DateTime
+  createdAt   DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+  @@map("expenses")
+}
+
+// ─── CÂMERAS ───────────────────────────────────────────────────────────────────
+
+model Camera {
+  id          String  @id @default(uuid())
+  tenantId    String
+  name        String
+  location    String
+  streamUrl   String?
+  isOnline    Boolean @default(false)
+  isRecording Boolean @default(false)
+
+  tenant       Tenant            @relation(fields: [tenantId], references: [id])
+  recordings   CameraRecording[]
+  motionAlerts MotionAlert[]
+
+  @@index([tenantId])
+  @@map("cameras")
+}
+
+model CameraRecording {
+  id        String    @id @default(uuid())
+  cameraId  String
+  startTime DateTime
+  endTime   DateTime?
+  duration  Int?
+  fileUrl   String?
+  hasMotion Boolean   @default(false)
+  createdAt DateTime  @default(now())
+
+  camera Camera @relation(fields: [cameraId], references: [id], onDelete: Cascade)
+
+  @@map("camera_recordings")
+}
+
+model MotionAlert {
+  id             String   @id @default(uuid())
+  cameraId       String
+  timestamp      DateTime @default(now())
+  thumbnailUrl   String?
+  isAcknowledged Boolean  @default(false)
+
+  camera Camera @relation(fields: [cameraId], references: [id], onDelete: Cascade)
+
+  @@map("motion_alerts")
+}
+
+// ─── IA ────────────────────────────────────────────────────────────────────────
+
+model AiSuggestion {
+  id             String   @id @default(uuid())
+  tenantId       String
+  type           String
+  title          String
+  description    String
+  expectedImpact String?
+  details        Json?
+  isApplied      Boolean  @default(false)
+  isDismissed    Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+  @@map("ai_suggestions")
+}
+
+// ─── FORNECEDORES E PEDIDOS DE COMPRA ──────────────────────────────────────────
+
+model Supplier {
+  id            String   @id @default(uuid())
+  tenantId      String
+  name          String
+  cnpj          String?
+  email         String?
+  phone         String?
+  address       String?
+  contactPerson String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  tenant         Tenant          @relation(fields: [tenantId], references: [id])
+  products       Product[]
+  purchaseOrders PurchaseOrder[]
+
+  @@index([tenantId])
+  @@map("suppliers")
+}
+
+model PurchaseOrder {
+  id          String    @id @default(uuid())
+  tenantId    String
+  supplierId  String
+  totalAmount Decimal   @db.Decimal(10, 2)
+  status      String    @default("pending")
+  notes       String?
+  createdAt   DateTime  @default(now())
+  receivedAt  DateTime?
+
+  tenant   Tenant              @relation(fields: [tenantId], references: [id])
+  supplier Supplier            @relation(fields: [supplierId], references: [id])
+  items    PurchaseOrderItem[]
+
+  @@index([tenantId])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id              String  @id @default(uuid())
+  purchaseOrderId String
+  productId       String
+  productName     String
+  quantity        Int
+  unitCost        Decimal @db.Decimal(10, 2)
+  total           Decimal @db.Decimal(10, 2)
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  product       Product       @relation(fields: [productId], references: [id])
+
+  @@map("purchase_order_items")
+}
+
+// ─── NOTAS FISCAIS (NF-e) ──────────────────────────────────────────────────────
+
+model Invoice {
+  id            String    @id @default(uuid())
+  tenantId      String
+  saleId        String    @unique
+  invoiceNumber String
+  accessKey     String?
+  status        String    @default("pending")
+  xmlUrl        String?
+  pdfUrl        String?
+  issuedAt      DateTime?
+  createdAt     DateTime  @default(now())
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  sale   Sale   @relation(fields: [saleId], references: [id])
+
+  @@index([tenantId])
+  @@map("invoices")
+}
